@@ -12,7 +12,7 @@ Exit status `0`.
 
 ```text
 Resolved 32 packages in 1ms
-Checked 31 packages in 0.48ms
+Checked 31 packages in 0.52ms
 ```
 
 ## Tests
@@ -22,8 +22,8 @@ Command `uv run --locked pytest -q`.
 Exit status `0`.
 
 ```text
-......................                                                   [100%]
-22 passed in 0.42s
+..........................                                               [100%]
+26 passed in 1.34s
 ```
 
 ## Lint
@@ -43,7 +43,7 @@ Command `uv run --locked ruff format --check .`.
 Exit status `0`.
 
 ```text
-10 files already formatted
+13 files already formatted
 ```
 
 ## Static security scan
@@ -58,13 +58,13 @@ Exit status `0`.
 [main]	INFO	cli include tests: None
 [main]	INFO	cli exclude tests: None
 [main]	INFO	running on Python 3.12.14
-Run started:2026-12-19 09:23:20.555417+00:00
+Run started:2026-12-19 19:41:40.031452+00:00
 
 Test results:
 	No issues identified.
 
 Code scanned:
-	Total lines of code: 537
+	Total lines of code: 579
 	Total lines skipped (#nosec): 0
 	Total potential issues skipped due to specifically being disabled (e.g., #nosec BXXX): 0
 
@@ -90,4 +90,15 @@ Exit status `0`.
 
 ```text
 No known vulnerabilities found
+```
+
+## HTTP launcher smoke test
+
+Started the offline server with `WEB_CONCURRENCY=3` and `GATEWAY_RATE_LIMIT=2`.
+A local HTTP client checked health, made three matching chat requests, and read
+the tenant counters. The startup log reported one server process.
+
+```text
+Health ok. Chat HTTP statuses: 200, 200, 429. Cache: miss, hit. Upstream attempts: 1.
+Server processes started despite WEB_CONCURRENCY=3: 1
 ```

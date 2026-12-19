@@ -1,5 +1,6 @@
 import asyncio
 import json
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -133,3 +134,21 @@ async def test_provider_deadline_falls_back() -> None:
 def test_pricing_validates_bounds(input_price: str, output_price: str) -> None:
     with pytest.raises(ValueError):
         Pricing(Decimal(input_price), Decimal(output_price))
+
+
+@pytest.mark.asyncio
+async def test_http_adapter_rejects_encoded_response_before_decoding() -> None:
+    class UnreadStream(httpx.AsyncByteStream):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            pytest.fail("compressed upstream response body was consumed")
+            yield b""
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        assert request.headers["Accept-Encoding"] == "identity"
+        return httpx.Response(200, headers={"Content-Encoding": "gzip"}, stream=UnreadStream())
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as client:
+        provider = ChatProvider("openai", "configured-model", client, "offline-fixture")
+        with pytest.raises(ProviderFailure) as error:
+            await provider.complete(REQUEST)
+    assert error.value.transient is False

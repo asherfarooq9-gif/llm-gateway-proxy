@@ -13,7 +13,11 @@ dependencies = [
     "httpx>=0.28,<1",
     "pydantic>=2.10,<3",
     "uvicorn>=0.34,<1",
+    "starlette>=0.40,<2",
 ]
+
+[project.scripts]
+llm-gateway = "llm_gateway.server:main"
 
 [dependency-groups]
 dev = [

@@ -1,3 +1,4 @@
+import asyncio
 import os
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
@@ -10,6 +11,7 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request, Response, Security
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import ValidationError
+from starlette.requests import ClientDisconnect
 
 from llm_gateway.config import TENANT_TOKEN, Settings, read_pricing
 from llm_gateway.gateway import (
@@ -44,15 +46,24 @@ def _tenant(credentials: BearerCredential, tenants: dict[str, str]) -> str:
     raise HTTPException(401, "authentication required", headers={"WWW-Authenticate": "Bearer"})
 
 
-async def _body(request: Request) -> CompletionRequest:
+async def _body(request: Request, timeout: float) -> CompletionRequest:
     content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    encoding = request.headers.get("content-encoding", "identity").strip().lower()
+    if encoding != "identity":
+        raise HTTPException(415, "request content encoding must be identity")
     if content_type != "application/json":
         raise HTTPException(415, "content type must be application/json")
     data = bytearray()
-    async for chunk in request.stream():
-        if len(data) + len(chunk) > REQUEST_BYTES_LIMIT:
-            raise HTTPException(413, "request body is too large")
-        data.extend(chunk)
+    try:
+        async with asyncio.timeout(timeout):
+            async for chunk in request.stream():
+                if len(data) + len(chunk) > REQUEST_BYTES_LIMIT:
+                    raise HTTPException(413, "request body is too large")
+                data.extend(chunk)
+    except TimeoutError:
+        raise HTTPException(408, "request body timed out") from None
+    except ClientDisconnect:
+        raise HTTPException(400, "request body was interrupted") from None
     try:
         return CompletionRequest.model_validate_json(data)
     except (ValidationError, ValueError):
@@ -148,7 +159,7 @@ def create_app(
                 429, "tenant rate limit exceeded", headers={"Retry-After": str(error.retry_after)}
             ) from None
 
-        payload = await _body(request)
+        payload = await _body(request, settings.body_timeout)
         use_cache = request.headers.get("x-use-cache", "").lower() == "true"
         try:
             answer, cache_status = await gateway.complete(tenant, payload, use_cache=use_cache)

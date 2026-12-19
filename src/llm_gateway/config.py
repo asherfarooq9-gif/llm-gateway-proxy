@@ -19,6 +19,7 @@ class Settings:
     max_in_flight: int = 16
     provider_timeout: float = 10
     mode: str = "offline"
+    body_timeout: float = 5
 
     def __post_init__(self) -> None:
         if not 1 <= len(self.tenants) <= 100:
@@ -40,6 +41,8 @@ class Settings:
             raise ValueError("max_in_flight must be between 1 and 128")
         if not 0.01 <= self.provider_timeout <= 60:
             raise ValueError("provider_timeout must be between 0.01 and 60 seconds")
+        if not 0.01 <= self.body_timeout <= 30:
+            raise ValueError("body_timeout must be between 0.01 and 30 seconds")
         if self.mode not in {"offline", "offline-fallback", "live"}:
             raise ValueError("GATEWAY_MODE must be offline, offline-fallback, or live")
 
@@ -60,6 +63,7 @@ class Settings:
             cache_size=_integer("GATEWAY_CACHE_SIZE", 256),
             cache_ttl=_integer("GATEWAY_CACHE_TTL", 300),
             max_in_flight=_integer("GATEWAY_MAX_IN_FLIGHT", 16),
+            body_timeout=_integer("GATEWAY_BODY_TIMEOUT", 5),
             mode=os.environ.get("GATEWAY_MODE", "offline"),
         )
 

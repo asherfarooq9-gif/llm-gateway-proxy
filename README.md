@@ -12,7 +12,7 @@ Install Python 3.11+ and [uv](https://docs.astral.sh/uv/), then run:
 ```sh
 uv sync --locked
 export GATEWAY_TENANTS='{"demo":"local-demo-key-0001"}'
-uv run --locked uvicorn llm_gateway.app:create_app --factory --host 127.0.0.1 --port 8712
+uv run --locked llm-gateway
 ```
 
 In another terminal, send the same opt-in request twice. The response headers show
@@ -48,8 +48,10 @@ Interactive API docs are available at `/docs`.
 
 Each authenticated completion attempt consumes quota before body validation or
 cache lookup. A full sliding 60-second window returns `429` with `Retry-After`.
-The gateway limits completion requests to 32 KiB and allows 1–16 messages and
-1–1,024 requested output tokens. It accepts text-only messages and forwards
+The gateway limits completion requests to 32 KiB, gives each body five seconds
+to arrive by default, and allows 1–16 messages and 1–1,024 requested output tokens.
+It returns `408` for an incomplete body at the deadline and `415` for encoded
+request bodies. It accepts text-only messages and forwards
 their content without trimming. A separate concurrency cap limits upstream work.
 
 The cache uses a tenant ID and a digest of the validated request, including
@@ -65,6 +67,7 @@ A transient network failure, timeout, HTTP 408, HTTP 429, or HTTP 5xx can move
 the request to the next provider. Each provider is attempted at most once. The
 gateway returns `503` if it runs out of providers after transient failures or
 reaches its in-flight limit, and `502` on permanent or invalid upstream responses.
+Provider response bodies must use identity encoding and fit within 256 KiB.
 
 ## Configuration
 
@@ -76,6 +79,7 @@ reaches its in-flight limit, and `502` on permanent or invalid upstream response
 | `GATEWAY_CACHE_SIZE` | `256` entries across tenants. Set to `0` to disable storage. |
 | `GATEWAY_CACHE_TTL` | `300` seconds. |
 | `GATEWAY_MAX_IN_FLIGHT` | `16` simultaneous upstream completion chains. |
+| `GATEWAY_BODY_TIMEOUT` | `5` seconds to receive a body. Set an integer from 1 to 30. |
 
 For live mode, set `GATEWAY_MODE=live` and supply a key and compatible model via
 `OPENAI_API_KEY` and `OPENAI_MODEL` or via `GROQ_API_KEY` and `GROQ_MODEL`.
@@ -94,6 +98,31 @@ tokens billed at a discount, and provider-specific fees. Reconcile with provider
 invoices for billing. Offline tests exercise the adapters through an HTTP mock.
 Live calls can send request text to either configured provider.
 
+## Deploy behind an ingress
+
+With the environment configured, point your reverse proxy or service supervisor at
+`uv run --locked llm-gateway --host 127.0.0.1 --port 8712`. If the ingress runs in
+a different container, bind to the service interface and allow access only from
+that ingress. Configure HTTPS, request-header and body deadlines, connection
+limits, and a 32 KiB request body limit at the ingress. Use `GET /healthz` for
+liveness. That endpoint does not verify provider connectivity or authorization.
+
+The launcher uses one Uvicorn worker even if `WEB_CONCURRENCY` is set. It sets
+a 128-connection/task limit, a five-second keep-alive timeout, and a 25-second
+graceful shutdown deadline. It ignores forwarded headers and disables Uvicorn
+access logs. Use redacted ingress logs for operational monitoring. During shutdown,
+drain ingress traffic and allow enough time for the launcher to finish or cancel
+the remaining work.
+
+Run a single replica. Starting a second replica or using a multi-worker ASGI
+launch creates independent rate quotas, cache contents, and counters. Restarts
+reset all three. Cache TTL limits reuse. Expired entries can remain in process
+memory until lookup, eviction, or restart. Leave cache opt-in disabled for
+requests whose responses should never be kept in memory after completion.
+
+See [interview notes](docs/interview-notes.md) for design tradeoffs and a
+multi-worker rollout plan.
+
 ## Verify
 
 ```sh
@@ -103,10 +132,7 @@ uv run --locked ruff format --check .
 uv run --locked bandit -r src
 ```
 
-The rate limiter, cache, and counters are scoped to a single process and reset
-on restart. Run one worker for consistent quotas. Use an authenticated HTTPS
-ingress with body and connection limits for a deployment. This gateway provides
-no streaming, tool calls, or billing settlement. See [interview notes](docs/interview-notes.md)
-for architecture decisions, failure modes, and a multi-worker rollout design.
+The gateway supports text chat completions. Streaming, tool calls, and billing
+settlement are outside its scope. See the [recorded checks](docs/verification.md).
 
 See the [local verification report](docs/verification.md) for the recorded checks.

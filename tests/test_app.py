@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -236,3 +237,36 @@ def test_environment_requires_explicit_tenants(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setenv("GATEWAY_TENANTS", '{"a":"duplicate-test-key","b":"duplicate-test-key"}')
     with pytest.raises(ValueError, match="unique"):
         create_app()
+
+
+@pytest.mark.asyncio
+async def test_slow_request_body_expires_without_contacting_provider() -> None:
+    async def slow_body() -> AsyncIterator[bytes]:
+        yield b'{"messages":'
+        await asyncio.Event().wait()
+
+    provider = ScriptedProvider("primary")
+    settings = Settings(tenants=TENANTS, body_timeout=0.01)
+    async with client_for(create_app(settings, [provider])) as client:
+        response = await client.post(
+            CHAT, headers=credentials() | {"Content-Type": "application/json"}, content=slow_body()
+        )
+        assert response.status_code == 408
+        assert provider.calls == 0
+        assert (await client.post(CHAT, headers=credentials(), json=PROMPT)).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_compressed_request_body_is_rejected_before_consumption() -> None:
+    async def unread_body() -> AsyncIterator[bytes]:
+        pytest.fail("compressed request body was consumed")
+        yield b""
+
+    async with client_for(create_app(Settings(tenants=TENANTS))) as client:
+        response = await client.post(
+            CHAT,
+            headers=credentials()
+            | {"Content-Type": "application/json", "Content-Encoding": "gzip"},
+            content=unread_body(),
+        )
+    assert response.status_code == 415

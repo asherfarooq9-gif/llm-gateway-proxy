@@ -105,18 +105,24 @@ class ChatProvider:
             async with self.client.stream(
                 "POST",
                 PROVIDER_URLS[self.name],
-                headers={"Authorization": f"Bearer {self.api_key}"},
+                headers={
+                    "Authorization": f"Bearer {self.api_key}",
+                    "Accept-Encoding": "identity",
+                },
                 json=request.model_dump(mode="json") | {"model": self.model},
                 follow_redirects=False,
             ) as response:
                 status = response.status_code
                 if not response.is_success:
                     raise ProviderFailure(transient=status in {408, 429} or status >= 500)
+                encoding = response.headers.get("Content-Encoding", "identity").strip().lower()
+                if encoding != "identity":
+                    raise ProviderFailure(transient=False)
                 data = bytearray()
                 async for chunk in response.aiter_bytes(chunk_size=8192):
-                    data.extend(chunk)
-                    if len(data) > RESPONSE_BYTES_LIMIT:
+                    if len(data) + len(chunk) > RESPONSE_BYTES_LIMIT:
                         raise ProviderFailure(transient=False)
+                    data.extend(chunk)
         except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError):
             raise ProviderFailure(transient=True) from None
         except httpx.HTTPError:
